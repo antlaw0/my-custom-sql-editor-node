@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Accessible SQL Tool</title>
+  <style>
+    /* High-contrast, simple focus outlines for accessibility */
+    :root { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; font-size:16px; color:#111; background:#fff; }
+    body { margin: 1rem; line-height:1.4; }
+    label { display:block; font-weight:600; margin-top:0.75rem; }
+    input[type="text"], textarea { width:100%; font-size:1rem; padding:0.5rem; border:1px solid #444; border-radius:6px; }
+    textarea { min-height:160px; font-family: monospace; }
+    button { margin-top:0.75rem; padding:0.5rem 0.75rem; font-size:1rem; border-radius:6px; border:1px solid #444; background:#f2f2f2; cursor:pointer; }
+    button:focus, input:focus, textarea:focus { outline:4px solid Highlight; outline-offset:2px; }
+    .sr-only { position: absolute; left:-10000px; top:auto; width:1px; height:1px; overflow:hidden; }
+    #results { margin-top:1rem; }
+    table { border-collapse:collapse; width:100%; margin-top:0.5rem; }
+    th, td { border:1px solid #666; padding:0.5rem; text-align:left; }
+    caption { caption-side:top; font-weight:700; text-align:left; padding-bottom:0.25rem; }
+    .status { margin-top:0.5rem; font-weight:600; }
+    .error { color:#a00; }
+    .muted { color:#444; font-size:0.9rem; }
+    .controls { display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center; margin-top:0.5rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1 id="page-title">Accessible local SQL tool</h1>
+
+    <p class="muted">Enter a local file path (absolute or relative), a file:// URL, or an http(s) URL to a SQLite database file. Then paste SQL and press Run. SELECT queries render as tables. Non-SELECT queries return execution status.</p>
+
+    <form id="sqlForm">
+      <label for="dbUrl">Database URL or path</label>
+      <input id="dbUrl" name="dbUrl" type="text" autocomplete="off" aria-describedby="dbUrlHelp" placeholder="e.g. ./mydb.sqlite or file:///C:/path/to/db.sqlite or https://example.com/db.sqlite" required />
+
+      <div id="dbUrlHelp" class="muted">Local paths will be opened directly. Remote files will be downloaded temporarily to the server.</div>
+
+      <label for="sqlInput">SQL to run</label>
+      <textarea id="sqlInput" name="sql" aria-describedby="sqlHelp" placeholder="e.g. SELECT name, count(*) FROM users GROUP BY name;" required></textarea>
+      <div id="sqlHelp" class="muted">You can run SELECT, INSERT, UPDATE, DELETE, CREATE, etc. Use care — this runs arbitrary SQL on the database you point to.</div>
+
+      <div class="controls">
+        <button type="submit" id="runBtn">Run SQL</button>
+        <button type="button" id="clearBtn">Clear result</button>
+        <div id="lastAction" aria-live="polite" class="muted" style="margin-left:auto"></div>
+      </div>
+    </form>
+
+    <section id="results" aria-live="polite" aria-atomic="true">
+      <!-- Results inserted here -->
+    </section>
+
+    <h2 class="sr-only">Keyboard shortcuts</h2>
+    <p class="muted">Press <kbd>Ctrl+Enter</kbd> in the SQL box to run the query.</p>
+  </main>
+
+  <script>
+    (function () {
+      const form = document.getElementById('sqlForm');
+      const dbUrlInput = document.getElementById('dbUrl');
+      const sqlInput = document.getElementById('sqlInput');
+      const results = document.getElementById('results');
+      const runBtn = document.getElementById('runBtn');
+      const clearBtn = document.getElementById('clearBtn');
+      const lastAction = document.getElementById('lastAction');
+
+      function showStatus(text, isError) {
+        lastAction.textContent = text;
+        lastAction.className = isError ? 'error' : '';
+      }
+
+      function renderTable(columns, rows) {
+        if (!columns || columns.length === 0) {
+          // still create table with message
+          const p = document.createElement('p');
+          p.textContent = 'Query returned no columns.';
+          results.appendChild(p);
+          return;
+        }
+
+        const table = document.createElement('table');
+        const caption = document.createElement('caption');
+        caption.textContent = 'Query results';
+        table.appendChild(caption);
+
+        const thead = document.createElement('thead');
+        const headRow = document.createElement('tr');
+        columns.forEach(col => {
+          const th = document.createElement('th');
+          th.scope = 'col';
+          th.textContent = col;
+          headRow.appendChild(th);
+        });
+        thead.appendChild(headRow);
+        table.appendChild(thead);
+
+        const tbody = document.createElement('tbody');
+        if (!rows || rows.length === 0) {
+          const emptyRow = document.createElement('tr');
+          const emptyCell = document.createElement('td');
+          emptyCell.colSpan = columns.length;
+          emptyCell.textContent = '(no rows)';
+          emptyRow.appendChild(emptyCell);
+          tbody.appendChild(emptyRow);
+        } else {
+          rows.forEach(row => {
+            const tr = document.createElement('tr');
+            columns.forEach(col => {
+              const td = document.createElement('td');
+              // convert null to visible text
+              const val = row[col];
+              td.textContent = (val === null || typeof val === 'undefined') ? 'NULL' : String(val);
+              tr.appendChild(td);
+            });
+            tbody.appendChild(tr);
+          });
+        }
+        table.appendChild(tbody);
+        results.appendChild(table);
+      }
+
+      function renderMessage(msg, isError) {
+        const p = document.createElement('div');
+        p.className = isError ? 'error' : 'status';
+        p.textContent = msg;
+        results.appendChild(p);
+      }
+
+      async function runSql(event) {
+        if (event) event.preventDefault();
+        results.innerHTML = '';
+        showStatus('Running...', false);
+
+        const dbUrl = dbUrlInput.value.trim();
+        const sql = sqlInput.value;
+
+        if (!dbUrl) {
+          showStatus('Provide a database URL or path first.', true);
+          return;
+        }
+        if (!sql) {
+          showStatus('Provide SQL to run first.', true);
+          return;
+        }
+
+        try {
+          const resp = await fetch('/api/run-sql', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ dbUrl, sql })
+          });
+
+          const data = await resp.json();
+
+          if (!resp.ok || !data.ok) {
+            const err = data && data.error ? data.error : (resp.statusText || 'Unknown error');
+            renderMessage('Error: ' + err, true);
+            showStatus('Error', true);
+            return;
+          }
+
+          // handle row results
+          if (data.type === 'rows') {
+            renderTable(data.columns || [], data.rows || []);
+            showStatus(`Returned ${ (data.rows || []).length } row(s).`, false);
+          } else if (data.type === 'run') {
+            renderMessage(`OK: ${data.message} (${data.changes !== null ? data.changes + ' changes' : 'changes unknown'})`);
+            showStatus('Success', false);
+          } else if (data.type === 'exec') {
+            renderMessage(data.message || 'Executed statements.');
+            showStatus('Success', false);
+          } else {
+            renderMessage('OK (unknown response type).');
+            showStatus('Success', false);
+          }
+        } catch (err) {
+          renderMessage('Network or server error: ' + (err.message || err), true);
+          showStatus('Error', true);
+        }
+      }
+
+      form.addEventListener('submit', runSql);
+      clearBtn.addEventListener('click', () => { results.innerHTML = ''; showStatus('Results cleared.', false); });
+
+      // Ctrl+Enter to run in the SQL textarea
+      sqlInput.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+          runSql(e);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

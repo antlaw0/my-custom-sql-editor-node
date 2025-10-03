@@ -1,0 +1,29 @@
+{
+    "name": "local-sql-tool",
+    "version": "1.0.0",
+    "main": "sql_tool_server.js",
+    "scripts": {
+        "start": "node sql_tool_server.js"
+    },
+    "dependencies": {
+        "cors": "^2.8.5",
+        "express": "^4.21.2",
+        "sqlite3": "^5.1.7",
+        "tmp": "^0.2.5"
+    },
+    "engines": {
+        "node": ">=18"
+    },
+    "description": "",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/antlaw0/my-custom-sql-editor-node.git"
+    },
+    "keywords": [],
+    "author": "",
+    "license": "ISC",
+    "bugs": {
+        "url": "https://github.com/antlaw0/my-custom-sql-editor-node/issues"
+    },
+    "homepage": "https://github.com/antlaw0/my-custom-sql-editor-node#readme"
+}
